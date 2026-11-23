@@ -2,7 +2,7 @@
 'use strict';
 
 const STORE_KEY = 'storepos.v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const CURRENCIES = [
   ['PHP', 'Philippine Peso'],
@@ -360,7 +360,8 @@ function blankDB() {
     sales: [],
     clients: [],
     charges: [],
-    payments: []
+    payments: [],
+    expenses: []
   };
 }
 
@@ -442,6 +443,12 @@ function seedDB() {
     method: 'Cash', reference: '', note: 'Partial payment'
   });
 
+  fresh.expenses = [
+    { id: uid('exp'), date: at(0, 7, 45), kind: 'expense', category: 'Supplies', note: 'Plastic bags and receipt paper', amount: 120 },
+    { id: uid('exp'), date: at(1, 18, 30), kind: 'drop', category: '', note: 'Remitted to the house', amount: 500 },
+    { id: uid('exp'), date: at(38, 16, 10), kind: 'expense', category: 'Utilities', note: 'Electric bill', amount: 640 }
+  ];
+
   fresh.settings.counter = counter;
   return fresh;
 }
@@ -451,7 +458,7 @@ function migrate(raw) {
   const base = blankDB();
   const out = Object.assign(base, raw);
   out.settings = Object.assign({}, base.settings, raw.settings || {});
-  ['items', 'sales', 'clients', 'charges', 'payments'].forEach(function (k) {
+  ['items', 'sales', 'clients', 'charges', 'payments', 'expenses'].forEach(function (k) {
     if (!Array.isArray(out[k])) out[k] = [];
   });
   out.version = DB_VERSION;

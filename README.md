@@ -10,9 +10,9 @@ Currency defaults to **Philippine Peso (₱)** and can be changed in Settings.
 
 | File | What it is |
 | --- | --- |
-| [`dist/StorePOS.apk`](dist/StorePOS.apk) | Signed Android app (Android 7.0+, 214 KB) — open the link, then **Download** (on a phone the same button reads **View raw**) |
-| [`dist/store-pos.html`](dist/store-pos.html) | The whole app in one 512 KB file (styles, scripts, icon inlined) — download it and open it |
-| [`dist/store-pos-web.zip`](dist/store-pos-web.zip) | The same app as plain HTML/CSS/JS (176 KB) — host it or open it anywhere |
+| [`dist/StorePOS.apk`](dist/StorePOS.apk) | Signed Android app (Android 7.0+, 218 KB) — open the link, then **Download** (on a phone the same button reads **View raw**) |
+| [`dist/store-pos.html`](dist/store-pos.html) | The whole app in one 524 KB file (styles, scripts, icon inlined) — download it and open it |
+| [`dist/store-pos-web.zip`](dist/store-pos-web.zip) | The same app as plain HTML/CSS/JS (178 KB) — host it or open it anywhere |
 | `www/` | The HTML app source (edit this, then rebuild) |
 | `android/` | Native WebView wrapper used to produce the APK |
 | `scripts/build-apk.sh` | Rebuilds and signs the APK |
@@ -78,8 +78,12 @@ date/reason, so a restored backup still shows refunded and voided sales at their
   items sold, discounts, average sale, cash / card / account split, top items, receivables
   activity and the reorder list. Any report exports to CSV.
 - **Backup & restore** — full JSON backup (everything) plus CSV per table
-  (items, clients, sales, receivables, payments). Restore by replacing or merging; CSV import
+  (items, clients, sales, receivables, payments, expenses). Restore by replacing or merging; CSV import
   matches existing records so re-importing is safe.
+- **Cash** — record expenses (supplies, utilities, wages…) with a category and note, and
+  cash drops (money taken out of the drawer for safekeeping or remittance). The screen shows
+  today's cash sales, expenses, drops and what should be in the drawer, plus a month summary by
+  category. Expenses come off profit; drops do not, since they are not a cost.
 - **Settings** — store name, owner/cashier, address, currency, receipt footer.
 
 Data lives in `localStorage` inside the app. Backups go to the phone's **Downloads** folder on

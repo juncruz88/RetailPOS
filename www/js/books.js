@@ -550,6 +550,7 @@ function buildReport() {
       });
       return { count: count, amount: round2(amount) };
     })(),
+    cash: cashSummary(range.from, range.to),
     low: lowStockItems()
   };
 }
@@ -602,6 +603,13 @@ VIEWS.reports = function (main) {
         '<div class="stat"><div class="k">Items sold</div><div class="v">' + s.qty + '</div><div class="n">Units and weight sold</div></div>' +
         '<div class="stat"><div class="k">Discounts</div><div class="v">' + money(s.discount) + '</div><div class="n">Given this period</div></div>' +
         '<div class="stat"><div class="k">Average sale</div><div class="v">' + money(s.avg) + '</div><div class="n">Per transaction</div></div>' +
+      '</div>' +
+
+      '<div class="grid cols-4">' +
+        '<div class="stat"><div class="k">Expenses</div><div class="v">' + money(rep.cash.spent) + '</div><div class="n">Paid this period</div></div>' +
+        '<div class="stat"><div class="k">Net profit</div><div class="v">' + money(round2(s.profit - rep.cash.spent)) + '</div><div class="n">Gross profit less expenses</div></div>' +
+        '<div class="stat"><div class="k">Cash drops</div><div class="v">' + money(rep.cash.drops) + '</div><div class="n">Taken out of the drawer</div></div>' +
+        '<div class="stat"><div class="k">Cash on hand</div><div class="v">' + money(rep.cash.drawer) + '</div><div class="n">Cash sales less refunds, expenses and drops</div></div>' +
       '</div>' +
 
       '<div class="panel">' +
@@ -710,6 +718,10 @@ ACTIONS['rep-export'] = function () {
   rows.push(['Cash collected', rep.sum.cash]);
   rows.push(['Card payments', rep.sum.card]);
   rows.push(['On account', rep.sum.onAccount]);
+  rows.push(['Expenses', rep.cash.spent]);
+  rows.push(['Net profit', round2(rep.sum.profit - rep.cash.spent)]);
+  rows.push(['Cash drops', rep.cash.drops]);
+  rows.push(['Cash on hand', rep.cash.drawer]);
   rows.push(['Receivables charged', rep.credit.charged]);
   rows.push(['Receivables collected', rep.credit.collected]);
   rows.push([]);
@@ -722,6 +734,195 @@ ACTIONS['rep-export'] = function () {
   rep.top.forEach(function (t) { rows.push([t.name, round(t.qty, 3), t.unit, round2(t.revenue), round2(t.profit)]); });
   saveFile('report-' + rep.range.mode + '-' + rep.range.key + '.csv', toCSV(rows), 'text/csv;charset=utf-8');
 };
+
+/* ------------------------------------------------------------------ */
+/* cash view: expenses and cash drops                                  */
+/* ------------------------------------------------------------------ */
+const EXPENSE_CATEGORIES = ['Supplies', 'Stock purchase', 'Utilities', 'Rent', 'Wages', 'Transport', 'Repairs', 'Other'];
+
+/** Cash that moved through the drawer in a date range. */
+function cashSummary(from, to) {
+  let cashIn = 0, refundOut = 0;
+  db.sales.forEach(function (s) {
+    if (s.voided) return;
+    const t = new Date(s.date);
+    if (t < from || t > to) return;
+    if (s.method === 'credit' || s.method === 'card') return;
+    cashIn += Number(s.total) || 0;
+    refundOut += refundState(s).amount;
+  });
+
+  let spent = 0, drops = 0;
+  db.expenses.forEach(function (e) {
+    const t = new Date(e.date);
+    if (t < from || t > to) return;
+    const amount = Number(e.amount) || 0;
+    if (e.kind === 'drop') drops += amount;
+    else spent += amount;
+  });
+
+  return {
+    cashIn: round2(cashIn), refundOut: round2(refundOut),
+    spent: round2(spent), drops: round2(drops),
+    drawer: round2(cashIn - refundOut - spent - drops)
+  };
+}
+
+function cashEntryRow(e) {
+  const isDrop = e.kind === 'drop';
+  return '<tr>' +
+    '<td class="name"><strong>' + fmtDate(e.date) + '</strong><span>' + esc(isDrop ? 'Cash drop' : (e.category || 'Expense')) + '</span></td>' +
+    '<td>' + (isDrop ? '<span class="badge info">Drop</span>' : '<span class="badge muted">Expense</span>') + '</td>' +
+    '<td class="truncate">' + esc(e.note || '—') + '</td>' +
+    '<td class="num money-neg">' + money(e.amount) + '</td>' +
+    '<td class="num"><button type="button" class="btn sm" data-act="cash-delete" data-id="' + esc(e.id) + '">Delete</button></td>' +
+  '</tr>';
+}
+
+VIEWS.cash = function (main) {
+  const now = new Date();
+  const today = cashSummary(startOfDay(now), endOfDay(now));
+  const monthFrom = startOfDay(new Date(now.getFullYear(), now.getMonth(), 1));
+  const month = cashSummary(monthFrom, endOfDay(now));
+
+  const entries = db.expenses.slice().sort(function (a, b) { return new Date(b.date) - new Date(a.date); });
+  const monthEntries = entries.filter(function (e) { return new Date(e.date) >= monthFrom; });
+
+  const byCategory = {};
+  monthEntries.forEach(function (e) {
+    if (e.kind === 'drop') return;
+    const k = e.category || 'Other';
+    byCategory[k] = round2((byCategory[k] || 0) + (Number(e.amount) || 0));
+  });
+  const categories = Object.keys(byCategory).sort(function (a, b) { return byCategory[b] - byCategory[a]; });
+
+  main.innerHTML =
+    '<div class="view">' +
+      '<div class="view-head">' +
+        '<div><h2>Cash</h2><p class="sub">Expenses and cash drops · ' + esc(fmtDate(now)) + '</p></div>' +
+        '<div class="head-actions">' +
+          '<button type="button" class="btn" data-act="cash-add" data-kind="drop">Record cash drop</button>' +
+          '<button type="button" class="btn primary" data-act="cash-add" data-kind="expense">Add expense</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="grid cols-4">' +
+        '<div class="stat accent"><div class="k">Cash sales today</div><div class="v">' + money(today.cashIn) + '</div><div class="n">Refunds paid out ' + money(today.refundOut) + '</div></div>' +
+        '<div class="stat"><div class="k">Expenses today</div><div class="v">' + money(today.spent) + '</div><div class="n">Paid from the drawer</div></div>' +
+        '<div class="stat"><div class="k">Cash drops today</div><div class="v">' + money(today.drops) + '</div><div class="n">Set aside or remitted</div></div>' +
+        '<div class="stat"><div class="k">In the drawer now</div><div class="v">' + money(today.drawer) + '</div><div class="n">Cash sales less refunds, expenses and drops</div></div>' +
+      '</div>' +
+
+      '<div class="grid cols-2">' +
+        '<div class="panel">' +
+          '<div class="panel-head"><h3>This month</h3><span class="sub">' + esc(fmtMonthLabel(monthKey(now))) + '</span></div>' +
+          '<div class="panel-body stack">' +
+            '<div class="row-between"><span class="small muted">Cash sales</span><strong>' + money(month.cashIn) + '</strong></div>' +
+            categories.map(function (k) {
+              return '<div class="row-between"><span class="small muted">' + esc(k) + '</span><span>' + money(byCategory[k]) + '</span></div>';
+            }).join('') +
+            '<hr class="hr">' +
+            '<div class="row-between"><span class="small muted">Expenses</span><strong class="money-neg">' + money(month.spent) + '</strong></div>' +
+            '<div class="row-between"><span class="small muted">Cash drops</span><strong>' + money(month.drops) + '</strong></div>' +
+            '<hr class="hr">' +
+            '<div class="row-between"><strong>Cash on hand</strong><strong>' + money(month.drawer) + '</strong></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="panel">' +
+          '<div class="panel-head"><h3>How it works</h3></div>' +
+          '<div class="panel-body stack">' +
+            '<p class="note"><strong>Expenses</strong> are money spent to run the store — supplies, electricity, wages. They come off profit and off the drawer.</p>' +
+            '<p class="note"><strong>Cash drops</strong> are money you take out of the drawer for safekeeping or to remit. They are not a cost, so profit does not change, but the drawer goes down.</p>' +
+            '<p class="note">Cash on hand counts cash sales only: card sales and charges never entered the drawer.</p>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="panel">' +
+        '<div class="panel-head"><h3>Recent entries</h3><span class="sub">' + entries.length + ' record' + (entries.length === 1 ? '' : 's') + '</span></div>' +
+        '<div class="panel-body tight"><div class="table-wrap">' +
+          (entries.length
+            ? '<table class="table"><thead><tr><th>Date</th><th>Type</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead><tbody>' +
+              entries.slice(0, 30).map(cashEntryRow).join('') + '</tbody></table>'
+            : '<div class="empty"><strong>No expenses or drops yet</strong>Record what you spend and what you take out of the drawer.</div>') +
+        '</div></div>' +
+      '</div>' +
+    '</div>';
+};
+
+ACTIONS['cash-add'] = function (t) {
+  openCashModal(t.getAttribute('data-kind') === 'drop' ? 'drop' : 'expense');
+};
+
+ACTIONS['cash-delete'] = function (t) {
+  const id = t.getAttribute('data-id');
+  const entry = db.expenses.filter(function (e) { return e.id === id; })[0];
+  if (!entry) return;
+  confirmDialog({
+    title: 'Delete this entry?',
+    message: (entry.kind === 'drop' ? 'Cash drop' : (entry.category || 'Expense')) + ' · ' + money(entry.amount),
+    detail: entry.note || '',
+    confirmLabel: 'Delete',
+    kind: 'danger',
+    onConfirm: function () {
+      db.expenses = db.expenses.filter(function (e) { return e.id !== id; });
+      saveDB();
+      render();
+      toast('Entry deleted', 'ok');
+    }
+  });
+};
+
+function openCashModal(kind) {
+  const isDrop = kind === 'drop';
+  openModal({
+    title: isDrop ? 'Record cash drop' : 'Add expense',
+    body:
+      '<div class="field"><label for="cashAmount">Amount</label>' +
+        '<input class="input" id="cashAmount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00"></div>' +
+      '<div class="grid cols-2">' +
+        '<div class="field"><label for="cashDate">Date</label>' +
+          '<input class="input" id="cashDate" type="date" value="' + todayInput() + '"></div>' +
+        (isDrop ? '' :
+          '<div class="field"><label for="cashCategory">Category</label>' +
+            '<select class="input" id="cashCategory">' + EXPENSE_CATEGORIES.map(function (c) {
+              return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+            }).join('') + '</select></div>') +
+      '</div>' +
+      '<div class="field"><label for="cashNote">Note</label>' +
+        '<input class="input" id="cashNote" maxlength="120" autocomplete="off" placeholder="' +
+          (isDrop ? 'e.g. Remitted to the house' : 'e.g. Plastic bags') + '"></div>' +
+      '<p class="note">' + (isDrop
+        ? 'A drop is money taken out of the drawer. It is not a cost, so profit stays the same.'
+        : 'An expense comes off profit, and off the drawer when paid in cash.') + '</p>',
+    foot: '<button type="button" class="btn" data-act="modal-close">Cancel</button>' +
+      '<button type="button" class="btn primary" id="cashSave">Save</button>',
+    onMount: function (root) {
+      root.querySelector('#cashSave').addEventListener('click', function () { saveCashEntry(root, kind); });
+      setTimeout(function () { root.querySelector('#cashAmount').focus(); }, 70);
+    }
+  });
+}
+
+function saveCashEntry(root, kind) {
+  const amount = round2(num(root.querySelector('#cashAmount').value));
+  if (!(amount > 0)) { toast('Enter an amount greater than zero', 'err'); return; }
+  const day = root.querySelector('#cashDate').value || todayInput();
+  const categoryEl = root.querySelector('#cashCategory');
+  const noteEl = root.querySelector('#cashNote');
+  db.expenses.push({
+    id: uid('exp'),
+    date: new Date(day + 'T12:00:00').toISOString(),
+    kind: kind === 'drop' ? 'drop' : 'expense',
+    category: kind === 'drop' ? '' : (categoryEl ? categoryEl.value : 'Other'),
+    note: noteEl ? noteEl.value.trim() : '',
+    amount: amount
+  });
+  saveDB();
+  closeModal();
+  render();
+  toast(kind === 'drop' ? 'Cash drop recorded' : 'Expense recorded', 'ok');
+}
 
 /* ------------------------------------------------------------------ */
 /* sales history + void / refund                                       */

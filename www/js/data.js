@@ -22,7 +22,7 @@ VIEWS.backup = function (main) {
       '</div>' +
 
       '<div class="panel">' +
-        '<div class="panel-head"><h3>Full backup — JSON</h3><span class="sub">Everything: items, sales, clients, receivables</span></div>' +
+        '<div class="panel-head"><h3>Full backup — JSON</h3><span class="sub">Everything: items, sales, clients, receivables, expenses</span></div>' +
         '<div class="panel-body stack">' +
           '<p class="note">The JSON file is the complete copy of the store. Use it to restore on this device or move the whole store to a new phone.</p>' +
           '<div class="inline">' +
@@ -38,7 +38,8 @@ VIEWS.backup = function (main) {
         '<div class="panel-body stack">' +
           '<div class="grid cols-3">' +
             [['items', 'Inventory'], ['clients', 'Clients'], ['sales', 'Sales'],
-              ['receivables', 'Receivables'], ['payments', 'Payments']].map(function (e) {
+              ['receivables', 'Receivables'], ['payments', 'Payments'],
+              ['expenses', 'Expenses &amp; drops']].map(function (e) {
               return '<button type="button" class="btn block" data-act="export-csv" data-entity="' + e[0] + '">Export ' + e[1] + '.csv</button>';
             }).join('') +
           '</div>' +
@@ -51,6 +52,7 @@ VIEWS.backup = function (main) {
                 '<option value="sales">Sales</option>' +
                 '<option value="receivables">Receivables (charges)</option>' +
                 '<option value="payments">Payments</option>' +
+                '<option value="expenses">Expenses &amp; drops</option>' +
               '</select></div>' +
             '<div class="field"><label>&nbsp;</label>' +
               '<button type="button" class="btn block" data-act="import-csv">Choose CSV file…</button></div>' +
@@ -92,7 +94,8 @@ ACTIONS['export-json'] = function () {
     sales: db.sales,
     clients: db.clients,
     charges: db.charges,
-    payments: db.payments
+    payments: db.payments,
+    expenses: db.expenses
   };
   saveFile('store-pos-backup-' + stamp() + '.json', JSON.stringify(payload, null, 2), 'application/json');
 };
@@ -146,6 +149,7 @@ function importJSON(text, mode) {
         mergeByKey(db.sales, incoming.sales, function (r) { return r.id || r.no; });
         mergeByKey(db.charges, incoming.charges, function (r) { return r.id; });
         mergeByKey(db.payments, incoming.payments, function (r) { return r.id; });
+        mergeByKey(db.expenses, incoming.expenses, function (r) { return r.id; });
       }
       saveDB();
       render();
@@ -197,6 +201,12 @@ function exportCSV(entity) {
           s.voided ? 'true' : '', s.voidedAt || '', s.voidReason || '',
           refunded.get(li) || 0, refundLog, s.id]);
       });
+    });
+  } else if (entity === 'expenses') {
+    rows.push(['date', 'kind', 'category', 'note', 'amount', 'id']);
+    db.expenses.forEach(function (e) {
+      rows.push([e.date, e.kind === 'drop' ? 'drop' : 'expense', e.category || '',
+        e.note || '', e.amount, e.id]);
     });
   } else if (entity === 'receivables') {
     rows.push(['date', 'client', 'description', 'amount', 'due_date', 'id']);
@@ -370,6 +380,21 @@ function importCSV(text, entity) {
       if (refunds.length) sale.refunds = refunds;
       db.sales.push(sale);
       added++;
+    });
+  } else if (entity === 'expenses') {
+    objs.forEach(function (o) {
+      const amount = round2(num(o.amount));
+      if (!(amount > 0)) return;
+      const existing = o.id && db.expenses.filter(function (e) { return e.id === o.id; })[0];
+      const data = {
+        date: toDateSafe(o.date),
+        kind: /^(drop|cash drop)$/i.test((o.kind || '').trim()) ? 'drop' : 'expense',
+        category: (o.category || '').trim(),
+        note: (o.note || '').trim(),
+        amount: amount
+      };
+      if (existing) { Object.assign(existing, data); updated++; }
+      else { data.id = o.id || uid('exp'); db.expenses.push(data); added++; }
     });
   } else if (entity === 'receivables') {
     objs.forEach(function (o) {
